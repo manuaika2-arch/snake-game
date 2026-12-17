@@ -20,9 +20,9 @@ GAME_HTML = """<!DOCTYPE html>
 *{box-sizing:border-box;user-select:none}
 body{margin:0;padding:8px;background:transparent;font-family:sans-serif;
 display:flex;flex-direction:column;align-items:center;color:#f8fafc}
-.hud{width:100%;max-width:520px;display:flex;justify-content:space-between;
+.hud{width:100%;max-width:520px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px;
 background:#0f172a;border:1px solid #1e293b;border-radius:12px 12px 0 0;
-padding:10px 16px;font-size:14px;font-weight:600}
+padding:10px 14px;font-size:13px;font-weight:600}
 .badge{background:#1e293b;padding:4px 10px;border-radius:999px}
 .badge span{color:#4ade80;font-weight:700}
 .stage{position:relative;width:100%;max-width:520px;aspect-ratio:1/1;
@@ -35,6 +35,7 @@ text-align:center;padding:24px;gap:12px}
 .over.show{display:flex}
 .over h2{margin:0;font-size:28px;color:#f87171}
 .final{font-size:20px;font-weight:700;color:#4ade80}
+.best-final{font-size:15px;font-weight:600;color:#cbd5e1}
 .btn{background:#22c55e;color:#052e16;border:none;border-radius:10px;
 padding:12px 24px;font-size:15px;font-weight:700;cursor:pointer}
 </style>
@@ -42,6 +43,7 @@ padding:12px 24px;font-size:15px;font-weight:700;cursor:pointer}
 <body>
 <div class="hud">
 <div class="badge">Placar: <span id="sc">0</span></div>
+<div class="badge">Recorde: <span id="hi">0</span></div>
 <div class="badge">Fruta: <span id="fr">Maçã</span></div>
 <div class="badge">Velocidade: <span id="sp">1.0x</span></div>
 </div>
@@ -51,17 +53,20 @@ padding:12px 24px;font-size:15px;font-weight:700;cursor:pointer}
 <h2>Fim de jogo</h2>
 <p>A cobrinha colidiu com o próprio corpo.</p>
 <div class="final">Placar final: <span id="fsc">0</span></div>
+<div class="best-final">Recorde: <span id="fhi">0</span></div>
 <button class="btn" id="rst" type="button">Reiniciar</button>
 </div>
 </div>
 <script>
 (()=>{
 const cv=document.getElementById("cv"),ctx=cv.getContext("2d");
-const scEl=document.getElementById("sc"),frEl=document.getElementById("fr");
-const spEl=document.getElementById("sp"),ovEl=document.getElementById("ov");
-const fscEl=document.getElementById("fsc"),rstBtn=document.getElementById("rst");
+const scEl=document.getElementById("sc"),hiEl=document.getElementById("hi");
+const frEl=document.getElementById("fr"),spEl=document.getElementById("sp");
+const ovEl=document.getElementById("ov"),fscEl=document.getElementById("fsc");
+const fhiEl=document.getElementById("fhi"),rstBtn=document.getElementById("rst");
 const GRID=20,CELL=cv.width/GRID,SWIPE=22;
 const INIT_MS=210,MIN_MS=68,DEC=6;
+const STORE_KEY="snake_game_best_score_v1";
 const FRUITS=[
 {name:"Maçã",emoji:"🍎",color:"#ef4444"},
 {name:"Banana",emoji:"🍌",color:"#eab308"},
@@ -72,8 +77,17 @@ const FRUITS=[
 ];
 const KEYS={ArrowUp:{x:0,y:-1},ArrowDown:{x:0,y:1},
 ArrowLeft:{x:-1,y:0},ArrowRight:{x:1,y:0}};
+function loadBest(){
+try{
+const v=parseInt(window.localStorage.getItem(STORE_KEY)||"0",10);
+return Number.isFinite(v)&&v>0?v:0;
+}catch(e){return 0;}
+}
+function saveBest(v){
+try{window.localStorage.setItem(STORE_KEY,String(v));}catch(e){}
+}
 let snake=[],prev=[],dir={x:1,y:0},q=[];
-let fruit=null,fIdx=-1,score=0,ms=INIT_MS,last=0,dead=false,pt=null;
+let fruit=null,fIdx=-1,score=0,best=loadBest(),ms=INIT_MS,last=0,dead=false,pt=null;
 function focusGame(){
 try{cv.focus({preventScroll:true});}catch(e){try{cv.focus();}catch(_){}}
 }
@@ -93,6 +107,8 @@ frEl.textContent=fruit.type.name;
 }
 function hud(){
 scEl.textContent=""+score;
+hiEl.textContent=""+best;
+fhiEl.textContent=""+best;
 spEl.textContent=(INIT_MS/ms).toFixed(1)+"x";
 }
 function reset(){
@@ -142,112 +158,4 @@ pushDir(c);pt={x:x,y:y};
 },{passive:false});
 window.addEventListener("touchend",()=>{pt=null;},{passive:true});
 window.addEventListener("touchcancel",()=>{pt=null;},{passive:true});
-rstBtn.addEventListener("click",reset);
-function step(){
-prev=snake.map(s=>({x:s.x,y:s.y}));
-if(q.length)dir=q.shift();
-const nx=(snake[0].x+dir.x+GRID)%GRID;
-const ny=(snake[0].y+dir.y+GRID)%GRID;
-const h={x:nx,y:ny};
-const eat=fruit&&h.x===fruit.x&&h.y===fruit.y;
-const body=eat?snake:snake.slice(0,-1);
-if(body.some(s=>s.x===h.x&&s.y===h.y)){
-dead=true;fscEl.textContent=""+score;ovEl.classList.add("show");return;
-}
-snake.unshift(h);
-if(eat){score+=1;ms=Math.max(MIN_MS,ms-DEC);spawn();hud();}
-else{snake.pop();}
-while(prev.length<snake.length){
-const tail=prev[prev.length-1];
-prev.push({x:tail.x,y:tail.y});
-}
-prev.length=snake.length;
-}
-function interp(a){
-return snake.map((c,i)=>{
-const p=prev[i]||c;let dx=c.x-p.x,dy=c.y-p.y;
-if(Math.abs(dx)>1)dx=0;if(Math.abs(dy)>1)dy=0;
-return{x:(p.x+dx*a+.5)*CELL,y:(p.y+dy*a+.5)*CELL};
-});
-}
-function runs(pts){
-const out=[];let cur=[];
-for(let i=0;i<pts.length;i++){
-if(i>0&&Math.hypot(pts[i].x-pts[i-1].x,pts[i].y-pts[i-1].y)>CELL*1.8){
-if(cur.length)out.push(cur.splice(0));
-}
-cur.push(pts[i]);
-}
-if(cur.length)out.push(cur);
-return out;
-}
-function drawGrid(){
-ctx.strokeStyle="rgba(148,163,184,.06)";ctx.lineWidth=1;
-for(let i=1;i<GRID;i++){
-const p=i*CELL;
-ctx.beginPath();ctx.moveTo(p,0);ctx.lineTo(p,cv.height);ctx.stroke();
-ctx.beginPath();ctx.moveTo(0,p);ctx.lineTo(cv.width,p);ctx.stroke();
-}
-}
-function drawFruit(){
-if(!fruit)return;
-const cx=(fruit.x+.5)*CELL,cy=(fruit.y+.5)*CELL;
-ctx.save();
-ctx.fillStyle=fruit.type.color+"99";
-ctx.beginPath();ctx.arc(cx,cy,CELL*.46,0,Math.PI*2);ctx.fill();
-ctx.strokeStyle=fruit.type.color;
-ctx.lineWidth=2;
-ctx.stroke();
-ctx.shadowColor=fruit.type.color;
-ctx.shadowBlur=10;
-ctx.font=Math.floor(CELL*.76)+"px sans-serif";
-ctx.textAlign="center";ctx.textBaseline="middle";
-ctx.fillText(fruit.type.emoji,cx,cy+1);
-ctx.restore();
-}
-function drawSnake(a){
-if(!snake.length)return;
-const pts=interp(a),rs=runs(pts),r0=CELL*.42;
-ctx.save();ctx.lineCap="round";ctx.lineJoin="round";
-for(const r of rs){
-if(r.length===1){
-ctx.fillStyle="#22c55e";ctx.beginPath();
-ctx.arc(r[0].x,r[0].y,r0*.85,0,Math.PI*2);ctx.fill();continue;
-}
-for(let i=0;i<r.length-1;i++){
-const t=i/Math.max(1,snake.length-1);
-ctx.strokeStyle=i===0?"#4ade80":"#22c55e";
-ctx.lineWidth=r0*(1-t*.45)*2;
-ctx.beginPath();ctx.moveTo(r[i].x,r[i].y);ctx.lineTo(r[i+1].x,r[i+1].y);ctx.stroke();
-}
-}
-const h=pts[0],hr=r0*1.06;
-ctx.fillStyle="#4ade80";ctx.beginPath();
-ctx.arc(h.x,h.y,hr,0,Math.PI*2);ctx.fill();
-const ang=Math.atan2(dir.y,dir.x),f=hr*.36,s=hr*.46;
-const ex1=h.x+Math.cos(ang)*f-Math.sin(ang)*s,ey1=h.y+Math.sin(ang)*f+Math.cos(ang)*s;
-const ex2=h.x+Math.cos(ang)*f+Math.sin(ang)*s,ey2=h.y+Math.sin(ang)*f-Math.cos(ang)*s;
-ctx.fillStyle="#ffffff";ctx.beginPath();
-ctx.arc(ex1,ey1,3.2,0,Math.PI*2);ctx.arc(ex2,ey2,3.2,0,Math.PI*2);ctx.fill();
-ctx.fillStyle="#052e16";ctx.beginPath();
-ctx.arc(ex1+Math.cos(ang)*.9,ey1+Math.sin(ang)*.9,1.7,0,Math.PI*2);
-ctx.arc(ex2+Math.cos(ang)*.9,ey2+Math.sin(ang)*.9,1.7,0,Math.PI*2);
-ctx.fill();ctx.restore();
-}
-function render(a){
-ctx.clearRect(0,0,cv.width,cv.height);
-drawGrid();drawSnake(a);drawFruit();
-}
-function loop(now){
-if(!dead&&now-last>=ms){last=now;step();}
-const a=dead?1:Math.min(1,Math.max(0,(now-last)/ms));
-render(a);requestAnimationFrame(loop);
-}
-reset();requestAnimationFrame(loop);
-})();
-</script>
-</body>
-</html>"""
-
-B64 = base64.b64encode(GAME_HTML.encode("utf-8")).decode("ascii")
-components.html(base64.b64decode(B64).decode("utf-8"), height=620, scrolling=False)
+rstBtn.addEventListener
