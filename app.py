@@ -192,11 +192,18 @@ ctx.beginPath();ctx.moveTo(0,p);ctx.lineTo(cv.width,p);ctx.stroke();
 function drawFruit(){
 if(!fruit)return;
 const cx=(fruit.x+.5)*CELL,cy=(fruit.y+.5)*CELL;
-ctx.save();ctx.fillStyle=fruit.type.color+"28";
-ctx.beginPath();ctx.arc(cx,cy,CELL*.44,0,Math.PI*2);ctx.fill();
-ctx.font=Math.floor(CELL*.72)+"px sans-serif";
+ctx.save();
+ctx.fillStyle=fruit.type.color+"99";
+ctx.beginPath();ctx.arc(cx,cy,CELL*.46,0,Math.PI*2);ctx.fill();
+ctx.strokeStyle=fruit.type.color;
+ctx.lineWidth=2;
+ctx.stroke();
+ctx.shadowColor=fruit.type.color;
+ctx.shadowBlur=10;
+ctx.font=Math.floor(CELL*.76)+"px sans-serif";
 ctx.textAlign="center";ctx.textBaseline="middle";
-ctx.fillText(fruit.type.emoji,cx,cy+1);ctx.restore();
+ctx.fillText(fruit.type.emoji,cx,cy+1);
+ctx.restore();
 }
 function drawSnake(a){
 if(!snake.length)return;
