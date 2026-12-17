@@ -165,7 +165,7 @@ GAME_HTML = """
   const finalScoreEl = document.getElementById("finalScore");
   const restartBtn = document.getElementById("restartBtn");
 
-  const GRID_SIZE = 20; // 20x20 células
+  const GRID_SIZE = 20;
   const CELL_PX = canvas.width / GRID_SIZE;
 
   const FRUITS = [
@@ -177,15 +177,15 @@ GAME_HTML = """
     { name: "Melancia", emoji: "🍉", color: "#10b981" }
   ];
 
-  // Intervalo inicial lento (ms por passo) e limite mínimo rápido
   const INITIAL_STEP_MS = 210;
   const MIN_STEP_MS = 68;
   const SPEED_STEP_REDUCTION = 6;
 
   let snake = [];
+  let prevSnake = [];
   let dir = { x: 1, y: 0 };
   let desiredDir = { x: 1, y: 0 };
-  let pointerTarget = null; // { x: px, y: px } em coordenadas do canvas
+  let pointerTarget = null;
   let fruit = null;
   let fruitIndex = 0;
   let score = 0;
@@ -236,6 +236,7 @@ GAME_HTML = """
       { x: mid - 1, y: mid },
       { x: mid - 2, y: mid }
     ];
+    prevSnake = snake.map(seg => ({ ...seg }));
     dir = { x: 1, y: 0 };
     desiredDir = { x: 1, y: 0 };
     pointerTarget = null;
@@ -263,7 +264,6 @@ GAME_HTML = """
     const dx = px - headCenterX;
     const dy = py - headCenterY;
 
-    // Evita oscilar quando o ponteiro está muito próximo ao centro da cabeça
     if (Math.hypot(dx, dy) < CELL_PX * 0.45) return;
 
     let candidate = null;
@@ -273,7 +273,6 @@ GAME_HTML = """
       candidate = { x: 0, y: dy > 0 ? 1 : -1 };
     }
 
-    // Impede inversão direta de 180 graus
     const isOpposite = (candidate.x === -dir.x && candidate.y === -dir.y);
     if (!isOpposite) {
       desiredDir = candidate;
@@ -305,16 +304,14 @@ GAME_HTML = """
   });
 
   function step() {
+    prevSnake = snake.map(seg => ({ ...seg }));
     dir = { ...desiredDir };
 
-    // Tela aberta sem obstáculos: wrap-around nas bordas
     const nextX = (snake[0].x + dir.x + GRID_SIZE) % GRID_SIZE;
     const nextY = (snake[0].y + dir.y + GRID_SIZE) % GRID_SIZE;
     const nextHead = { x: nextX, y: nextY };
 
     const willEat = fruit && nextHead.x === fruit.x && nextHead.y === fruit.y;
-
-    // Se não vai comer, a cauda avança e libera a última célula; se vai comer, a cauda permanece
     const bodyToCheck = willEat ? snake : snake.slice(0, -1);
     const hitSelf = bodyToCheck.some(seg => seg.x === nextHead.x && seg.y === nextHead.y);
 
@@ -335,6 +332,51 @@ GAME_HTML = """
     } else {
       snake.pop();
     }
+
+    // Garante que prevSnake tenha o mesmo comprimento para interpolação suave
+    while (prevSnake.length < snake.length) {
+      prevSnake.push({ ...prevSnake[prevSnake.length - 1] });
+    }
+    if (prevSnake.length > snake.length) {
+      prevSnake.length = snake.length;
+    }
+  }
+
+  function getInterpolatedPoints(alpha) {
+    return snake.map((curr, i) => {
+      const prev = prevSnake[i] || curr;
+      let dx = curr.x - prev.x;
+      let dy = curr.y - prev.y;
+
+      // Evita risco longo atravessando a tela quando ocorre wrap-around nas bordas
+      if (Math.abs(dx) > 1) dx = 0;
+      if (Math.abs(dy) > 1) dy = 0;
+
+      return {
+        x: (prev.x + dx * alpha + 0.5) * CELL_PX,
+        y: (prev.y + dy * alpha + 0.5) * CELL_PX,
+        wrapped: Math.abs(curr.x - prev.x) > 1 || Math.abs(curr.y - prev.y) > 1
+      };
+    });
+  }
+
+  function splitIntoContinuousRuns(points) {
+    const runs = [];
+    let current = [];
+    for (let i = 0; i < points.length; i++) {
+      const pt = points[i];
+      if (i > 0) {
+        const prevPt = points[i - 1];
+        const dist = Math.hypot(pt.x - prevPt.x, pt.y - prevPt.y);
+        if (dist > CELL_PX * 1.8) {
+          if (current.length) runs.push(current);
+          current = [];
+        }
+      }
+      current.push(pt);
+    }
+    if (current.length) runs.push(current);
+    return runs;
   }
 
   function drawGrid() {
@@ -354,17 +396,14 @@ GAME_HTML = """
     }
   }
 
-  function drawPointerGuide() {
-    if (!pointerTarget || gameOver || !snake.length) return;
-    const hx = (snake[0].x + 0.5) * CELL_PX;
-    const hy = (snake[0].y + 0.5) * CELL_PX;
-
+  function drawPointerGuide(headPt) {
+    if (!pointerTarget || gameOver || !headPt) return;
     ctx.save();
     ctx.strokeStyle = "rgba(74, 222, 128, 0.22)";
     ctx.setLineDash([5, 5]);
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    ctx.moveTo(hx, hy);
+    ctx.moveTo(headPt.x, headPt.y);
     ctx.lineTo(pointerTarget.x, pointerTarget.y);
     ctx.stroke();
 
@@ -394,43 +433,89 @@ GAME_HTML = """
     ctx.restore();
   }
 
-  function drawSnake() {
-    snake.forEach((seg, idx) => {
-      const x = seg.x * CELL_PX;
-      const y = seg.y * CELL_PX;
-      const isHead = idx === 0;
-      const pad = isHead ? 1.5 : 2.5;
-      const radius = isHead ? 7 : 5;
+  function drawSmoothSnake(alpha) {
+    if (!snake.length) return;
+    const points = getInterpolatedPoints(alpha);
+    const runs = splitIntoContinuousRuns(points);
+    const baseRadius = CELL_PX * 0.42;
 
-      ctx.fillStyle = isHead ? "#4ade80" : "#22c55e";
-      ctx.beginPath();
-      ctx.roundRect(x + pad, y + pad, CELL_PX - pad * 2, CELL_PX - pad * 2, radius);
-      ctx.fill();
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
 
-      if (isHead) {
-        // Olhos simples indicando direção
-        ctx.fillStyle = "#052e16";
-        const eyeOffsetX = dir.x * 4;
-        const eyeOffsetY = dir.y * 4;
-        const perpX = -dir.y * 4.5;
-        const perpY = dir.x * 4.5;
-        const cx = x + CELL_PX / 2 + eyeOffsetX;
-        const cy = y + CELL_PX / 2 + eyeOffsetY;
-
+    // Desenha o corpo suavemente afilado segmento a segmento
+    for (const run of runs) {
+      if (run.length === 1) {
+        const p = run[0];
+        ctx.fillStyle = "#22c55e";
         ctx.beginPath();
-        ctx.arc(cx + perpX, cy + perpY, 2.3, 0, Math.PI * 2);
-        ctx.arc(cx - perpX, cy - perpY, 2.3, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, baseRadius * 0.85, 0, Math.PI * 2);
         ctx.fill();
+        continue;
       }
-    });
+
+      for (let i = 0; i < run.length - 1; i++) {
+        const p1 = run[i];
+        const p2 = run[i + 1];
+        const t = i / Math.max(1, snake.length - 1);
+        const radius = baseRadius * (1 - t * 0.45);
+
+        ctx.strokeStyle = i === 0 ? "#4ade80" : "#22c55e";
+        ctx.lineWidth = radius * 2;
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.stroke();
+      }
+    }
+
+    // Cabeça arredondada e suave
+    const head = points[0];
+    const headRadius = baseRadius * 1.06;
+
+    ctx.fillStyle = "#4ade80";
+    ctx.beginPath();
+    ctx.arc(head.x, head.y, headRadius, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Brilho suave na cabeça
+    ctx.fillStyle = "rgba(255, 255, 255, 0.16)";
+    ctx.beginPath();
+    ctx.arc(head.x - dir.x * 2 - dir.y * 2, head.y - dir.y * 2 + dir.x * 2, headRadius * 0.45, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Olhos arredondados orientados pela direção
+    const angle = Math.atan2(dir.y, dir.x);
+    const forwardDist = headRadius * 0.36;
+    const sideDist = headRadius * 0.46;
+
+    const ex1 = head.x + Math.cos(angle) * forwardDist - Math.sin(angle) * sideDist;
+    const ey1 = head.y + Math.sin(angle) * forwardDist + Math.cos(angle) * sideDist;
+    const ex2 = head.x + Math.cos(angle) * forwardDist + Math.sin(angle) * sideDist;
+    const ey2 = head.y + Math.sin(angle) * forwardDist - Math.cos(angle) * sideDist;
+
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(ex1, ey1, 3.2, 0, Math.PI * 2);
+    ctx.arc(ex2, ey2, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#052e16";
+    ctx.beginPath();
+    ctx.arc(ex1 + Math.cos(angle) * 0.9, ey1 + Math.sin(angle) * 0.9, 1.7, 0, Math.PI * 2);
+    ctx.arc(ex2 + Math.cos(angle) * 0.9, ey2 + Math.sin(angle) * 0.9, 1.7, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+    return head;
   }
 
-  function render() {
+  function render(alpha) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     drawGrid();
-    drawPointerGuide();
+    const headPt = drawSmoothSnake(alpha);
+    drawPointerGuide(headPt);
     drawFruit();
-    drawSnake();
   }
 
   function loop(now) {
@@ -438,7 +523,8 @@ GAME_HTML = """
       lastStepTime = now;
       step();
     }
-    render();
+    const alpha = gameOver ? 1 : Math.min(1, Math.max(0, (now - lastStepTime) / stepIntervalMs));
+    render(alpha);
     requestAnimationFrame(loop);
   }
 
